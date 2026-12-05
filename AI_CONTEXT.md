@@ -1,0 +1,93 @@
+# AI_CONTEXT.md — Video Coding API (`Video_Coding_S2`)
+
+## 1. Project Overview
+A containerized FastAPI service for image and video coding experiments (migrated from Seminar 1 into a modular architecture). It exposes endpoints for BT.601 RGB-to-YUV conversion, FFmpeg-backed image resizing, chroma subsampling (`4:4:4`, `4:2:2`, `4:2:0`), a custom mini-JPEG pipeline (8x8 DCT, quantization, zigzag, RLE, Huffman coding, PSNR), and a JPEG vs. JPEG2000 rate-distortion battle (PSNR & SSIM).
+
+---
+
+## 2. Architecture & Directory Structure
+
+The system runs as **two unprivileged Docker Compose services** (`UID/GID 10001:10001`) with `read_only: true` filesystems, communicating asynchronously via a shared named volume (`media:/media`):
+
+```text
+├── app/                        # Presentation / HTTP layer (FastAPI ONLY)
+│   ├── main.py                 # Routes, dependency wiring, and exception-to-HTTP mappers
+│   └── schemas.py              # Pydantic request/response models & Enums
+├── services/                   # Domain / Core logic (FRAMEWORK-INDEPENDENT: NO FastAPI imports)
+│   ├── battle.py               # JPEG vs. JPEG2000 binary-search rate-distortion battle
+│   ├── color_translator.py     # BT.601 RGB <-> YUV conversion, FFT LPF, zigzag helpers
+│   ├── constants.py            # Shared constants (e.g., MAT8 zigzag lookup table)
+│   ├── dct.py                  # 8x8 DCT-II/IDCT, JPEG quantization scaling, RLE, Huffman
+│   ├── dwt.py                  # 2D Discrete Wavelet Transform (PyWavelets bior1.3)
+│   ├── image_ops.py            # OpenCV decode/encode, chroma subsampling, FFmpeg resize IPC
+│   ├── jpeg.py                 # Mini-JPEG luma pipeline orchestrator
+│   └── metrics.py              # PSNR calculation (returns 100.0 when MSE == 0)
+├── ffmpeg-container/           # Isolated media worker container
+│   ├── Dockerfile              # Alpine 3.21 + static FFmpeg 7.1 (includes libopenjpeg)
+│   └── worker.sh               # POSIX /bin/sh polling loop watching /media/jobs/ every 0.1s
+├── tests/                      # Pytest verification suite
+│   ├── test_endpoints.py       # FastAPI TestClient & FFmpeg worker integration tests
+│   └── test_first_seminar.py   # Legacy Seminar 1 unit tests
+├── first_seminar.py            # Original monolithic S1 reference script (kept for S1 tests)
+├── Dockerfile                  # Multi-stage Python 3.12-slim-bookworm (builder -> test -> runtime)
+├── docker-compose.yml          # Hardened orchestration (healthchecks, cap_drop: ALL, 127.0.0.1:8000)
+├── pytest.ini                  # Configures testpaths = tests, pythonpath = .
+└── .github/workflows/tests.yml # CI pipeline running pytest with coverage inside Docker Compose
+```
+
+---
+
+## 3. Coding Conventions & Strict Architectural Rules
+
+1. **Strict Layer Separation (`app/` vs. `services/`):**
+   - `services/` modules **must never import `fastapi` or `starlette`**.
+   - `services/` functions raise plain Python domain exceptions (`InvalidImageError`, `FFmpegError`, `TargetUnreachableError`).
+   - `app/main.py` catches these via `@app.exception_handler(...)` and maps them to HTTP status codes (`400`, `500`, `422`).
+2. **Sync Endpoints for Blocking Work:**
+   - Endpoints in `app/main.py` are intentionally defined with `def` (not `async def`) because NumPy, OpenCV, and shared-volume FFmpeg polling are blocking operations; FastAPI automatically dispatches them to a threadpool.
+3. **Input Validation via Pydantic Enums & Bounds:**
+   - Never accept raw strings for FFmpeg flags or modes. Use `Enum` classes in `app/schemas.py` (`ChromaMode`, `ScaleAlgorithm`) to prevent command/argument injection.
+   - Validate numeric query/form inputs strictly (and guard against `inf`/`nan` floats on size targets).
+4. **Color Space & Numerical Conventions:**
+   - `ColorTranslator` uses **BT.601 limited range** (`Y` in `[16, 235]`, `U/V` in `[16, 240]`) on `float32` `H x W x 3` RGB arrays.
+   - OpenCV (`cv2.imdecode` / `cv2.imencode`) uses BGR internally; `services/image_ops.py` always converts to/from RGB at the boundary.
+   - `PSNR()` in `services/metrics.py` caps identical images (`mse == 0`) at `100` (not `float("inf")`) so JSON serialization never fails.
+5. **Container Hardening Constraints:**
+   - Both containers run as non-root `10001:10001` with `read_only: true` and only `/tmp` (tmpfs) and `/media` (shared volume) writable. Never write temporary files to `/code`.
+   - Keep `opencv-python-headless` (never `opencv-python`) in `requirements.txt` so no X11/GL system packages are required.
+
+---
+
+## 4. How FFmpeg Is Called (Shared-Volume IPC Protocol)
+
+**CRITICAL:** The `api` container does **not** have `ffmpeg` installed, and must **never** invoke `subprocess.run(["ffmpeg", ...])` directly in production endpoints. (The `ffmpeg_resize` method inside `ColorTranslator` is legacy Seminar 1 code only).
+
+Instead, `services/image_ops.py` (`resize_with_ffmpeg`) and `services/battle.py` (`_run`) delegate work to the `ffmpeg` container via a file-based job queue in `/media/jobs/<uuid>/`:
+
+1. **API side creates job directory:** `/media/jobs/<uuid4_hex>/` and writes `input` bytes.
+2. **Two job modes supported by `ffmpeg-container/worker.sh`:**
+   - **Generic mode (`cmd` file — preferred for new features):** Write one FFmpeg CLI argument per line into `<job>/cmd` (paths relative to the job directory). `worker.sh` executes:
+     `ffmpeg -hide_banner -nostdin -nostats -y "$@"` inside `$job`, redirecting stderr to `<job>/err`.
+   - **Legacy resize mode (`args` file):** Write `width\nheight\n<sws_flag_or_empty>\n` into `<job>/args`; `worker.sh` writes `<job>/output.png`.
+3. **Commit & Poll:**
+   - Always touch `<job>/ready` **last** (atomic signal so `worker.sh` never reads half-written files).
+   - Poll every `0.1s` until `<job>/done` (read output / `err`) or `<job>/error` (raise `InvalidImageError`), or raise `FFmpegError` after `timeout` (`60.0s`).
+   - Always clean up with `shutil.rmtree(job, ignore_errors=True)` inside a `finally:` block.
+4. **Static FFmpeg Binary:**
+   - `ffmpeg-container/Dockerfile` copies the static binary from `mwader/static-ffmpeg:7.1` onto `alpine:3.21` (do not replace with `apk add ffmpeg`, which lacks `libopenjpeg`).
+
+---
+
+## 5. How We Test
+
+- **Primary test command (runs both `api` and `ffmpeg` containers):**
+  ```bash
+  docker compose build api
+  docker compose run --rm api pytest -v --cov=app --cov=services --cov-report=term-missing
+  ```
+- **Local unit tests (without Docker):**
+  `pytest` runs `tests/test_first_seminar.py` and non-FFmpeg endpoint tests; tests decorated with `@needs_ffmpeg` automatically skip if `/media` or the `ffmpeg` worker container is unreachable.
+- **Testing conventions (`tests/test_endpoints.py`):**
+  - Generate all test images deterministically in memory using `NumPy` (fixed `np.random.default_rng(seed)`) + `Pillow` + `io.BytesIO` — never rely on external image files on disk.
+  - Validate binary image responses by checking status `200`, `content-type: image/png`, the 8-byte PNG signature, and full `Image.open(...).load()` decoding.
+  - Test custom exception handlers (`InvalidImageError`, `FFmpegError`, `TargetUnreachableError`) via `monkeypatch`.
