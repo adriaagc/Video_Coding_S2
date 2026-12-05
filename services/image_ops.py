@@ -106,3 +106,46 @@ def resize_with_ffmpeg(
         raise FFmpegError("ffmpeg container did not answer in time")
     finally:
         shutil.rmtree(job, ignore_errors=True)       # no stale job folders
+
+
+def resize_video_with_ffmpeg(
+    raw_bytes: bytes,
+    width: int,
+    height: int,
+    timeout: float = 60.0,
+) -> bytes:
+    """Resize an uploaded video through the isolated FFmpeg worker.
+
+    The worker consumes one FFmpeg argument per line from ``cmd``. Dimensions
+    are integers validated by the HTTP layer, and this function never invokes
+    a shell or starts FFmpeg in the API container.
+    """
+    if not raw_bytes:
+        raise InvalidImageError("Uploaded file is empty")
+
+    job = MEDIA_DIR / uuid.uuid4().hex
+    job.mkdir(parents=True)
+    try:
+        (job / "input").write_bytes(raw_bytes)
+        args = [
+            "-i", "input", "-vf", f"scale={width}:{height}",
+            "-c:v", "libx264", "-pix_fmt", "yuv420p",
+            "-c:a", "aac", "-movflags", "+faststart", "-f", "mp4", "output.mp4",
+        ]
+        (job / "cmd").write_text("\n".join(args) + "\n")
+        (job / "ready").touch()                    # signal the worker, always last
+
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            if (job / "done").exists():
+                try:
+                    return (job / "output.mp4").read_bytes()
+                except OSError as exc:
+                    raise FFmpegError("FFmpeg completed without producing an MP4") from exc
+            if (job / "error").exists():
+                msg = (job / "err").read_text().strip()[-500:]
+                raise InvalidImageError(f"FFmpeg could not process this video: {msg}")
+            time.sleep(0.1)
+        raise FFmpegError("ffmpeg container did not answer in time")
+    finally:
+        shutil.rmtree(job, ignore_errors=True)       # no stale job folders

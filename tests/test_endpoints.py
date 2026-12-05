@@ -144,6 +144,74 @@ needs_ffmpeg = pytest.mark.usefixtures("ffmpeg_worker")
 
 
 # ---------------------------------------------------------------------------
+# POST /video/big-buck-bunny/resize
+# ---------------------------------------------------------------------------
+BIG_BUCK_BUNNY_URL = "/video/big-buck-bunny/resize"
+
+
+def test_big_buck_bunny_resize_returns_mp4(client, monkeypatch):
+    expected = b"synthetic mp4 bytes"
+    calls = []
+
+    def fake_resize(raw_bytes, width, height):
+        calls.append((raw_bytes, width, height))
+        return expected
+
+    monkeypatch.setattr(main_module, "resize_video_with_ffmpeg", fake_resize)
+    response = client.post(
+        BIG_BUCK_BUNNY_URL,
+        params={"width": 640, "height": 360},
+        files=upload(b"video input", "bbb.mp4", "video/mp4"),
+    )
+
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "video/mp4"
+    assert response.content == expected
+    assert calls == [(b"video input", 640, 360)]
+
+
+@pytest.mark.parametrize("params", [
+    {"width": 641, "height": 360},
+    {"width": 640, "height": 361},
+    {"width": 0, "height": 360},
+    {"width": 640, "height": 4097},
+    {"width": "bad", "height": 360},
+])
+def test_big_buck_bunny_resize_rejects_invalid_dimensions(client, monkeypatch, params):
+    monkeypatch.setattr(main_module, "resize_video_with_ffmpeg", lambda *a: pytest.fail("must not run"))
+    response = client.post(BIG_BUCK_BUNNY_URL, params=params, files=upload(b"video input"))
+    assert response.status_code == 422
+
+
+def test_big_buck_bunny_resize_empty_upload_returns_400(client, monkeypatch):
+    def fail(*args, **kwargs):
+        raise InvalidImageError("Uploaded file is empty")
+
+    monkeypatch.setattr(main_module, "resize_video_with_ffmpeg", fail)
+    response = client.post(
+        BIG_BUCK_BUNNY_URL,
+        params={"width": 640, "height": 360},
+        files=upload(b""),
+    )
+    assert response.status_code == 400
+    assert response.json() == {"detail": "Uploaded file is empty"}
+
+
+def test_big_buck_bunny_resize_ffmpeg_timeout_returns_500(client, monkeypatch):
+    def fail(*args, **kwargs):
+        raise FFmpegError("ffmpeg container did not answer in time")
+
+    monkeypatch.setattr(main_module, "resize_video_with_ffmpeg", fail)
+    response = client.post(
+        BIG_BUCK_BUNNY_URL,
+        params={"width": 640, "height": 360},
+        files=upload(b"video input"),
+    )
+    assert response.status_code == 500
+    assert response.json() == {"detail": "ffmpeg container did not answer in time"}
+
+
+# ---------------------------------------------------------------------------
 # GET /health
 # ---------------------------------------------------------------------------
 def test_health_returns_ok(client):
@@ -599,6 +667,7 @@ def test_battle_corrupted_bytes_return_400(client):
 # ---------------------------------------------------------------------------
 FILE_ENDPOINTS = [
     pytest.param("/image/resize", {"width": 8, "height": 8}, None, id="resize"),
+    pytest.param(BIG_BUCK_BUNNY_URL, {"width": 640, "height": 360}, None, id="big-buck-bunny-resize"),
     pytest.param("/image/chroma", None, None, id="chroma"),
     pytest.param("/jpeg/encode", None, None, id="jpeg-encode"),
     pytest.param("/battle", None, {"target_size_kb": "16"}, id="battle"),

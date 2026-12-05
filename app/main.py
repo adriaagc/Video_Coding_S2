@@ -1,7 +1,7 @@
 from typing import Optional
 
 import numpy as np
-from fastapi import FastAPI, Query, Response, UploadFile, File, Form
+from fastapi import FastAPI, HTTPException, Query, Response, UploadFile, File, Form
 from fastapi.responses import JSONResponse
 
 from app.schemas import ChromaMode, JPEGEncodeOutput, RGBInput, ScaleAlgorithm, YUVOutput, BattleOutput
@@ -13,6 +13,7 @@ from services.image_ops import (
     decode_image_rgb,
     encode_png,
     resize_with_ffmpeg,
+    resize_video_with_ffmpeg,
     subsample_chroma,
 )
 from services.jpeg import mini_jpeg
@@ -27,6 +28,13 @@ PNG_RESPONSE = {
     200: {
         "description": "The processed image",
         "content": {"image/png": {"schema": {"type": "string", "format": "binary"}}},
+    }
+}
+
+MP4_RESPONSE = {
+    200: {
+        "description": "The resized video",
+        "content": {"video/mp4": {"schema": {"type": "string", "format": "binary"}}},
     }
 }
 
@@ -78,6 +86,25 @@ def resize_image(
         file.file.read(), width, height, sws_flag.value if sws_flag else None
     )
     return Response(content=resized_png, media_type="image/png")
+
+
+# 2b) POST /video/big-buck-bunny/resize -> upload Big Buck Bunny, get resized MP4
+@app.post("/video/big-buck-bunny/resize", responses=MP4_RESPONSE, response_class=Response)
+def resize_big_buck_bunny(
+    file: UploadFile = File(..., description="Big Buck Bunny source video"),
+    width: int = Query(..., gt=0, le=4096, description="Target width in pixels (must be even)"),
+    height: int = Query(..., gt=0, le=4096, description="Target height in pixels (must be even)"),
+):
+    # yuv420p requires even frame dimensions; reject odd sizes before FFmpeg.
+    if width % 2 or height % 2:
+        raise HTTPException(status_code=422, detail="width and height must be even for yuv420p output")
+    resized_mp4 = resize_video_with_ffmpeg(file.file.read(), width, height)
+    filename = f"big-buck-bunny-{width}x{height}.mp4"
+    return Response(
+        content=resized_mp4,
+        media_type="video/mp4",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
 
 
 # 3) POST /image/chroma -> upload an image, pick 4:4:4 / 4:2:2 / 4:2:0, get it back
