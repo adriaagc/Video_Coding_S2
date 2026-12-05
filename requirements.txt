@@ -1,0 +1,14 @@
+numpy
+matplotlib
+Pillow
+scipy
+# opencv-python
+opencv-python-headless # does not need libgl1 or libglib2.0-0
+dahuffman
+PyWavelets
+pytest
+fastapi==0.115.0
+uvicorn==0.30.6
+python-multipart
+httpx
+pytest-cov
