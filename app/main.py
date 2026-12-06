@@ -20,7 +20,23 @@ from services.jpeg import mini_jpeg
 from services.metrics import PSNR
 from services.battle import TargetUnreachableError, run_battle
 
-app = FastAPI(title="Practice 1 - Video Coding API")
+app = FastAPI(
+    title="Video Coding API",
+    openapi_tags=[
+        {
+            "name": "Practice 1",
+            "description": "Exercises implemented for Practice 1.",
+        },
+        {
+            "name": "Seminar 2",
+            "description": "Exercises implemented for Seminar 2.",
+        },
+        {
+            "name": "General",
+            "description": "Service health and general endpoints.",
+        },
+    ],
+)
 translator = ColorTranslator()
 
 # Documents in /docs that these endpoints answer with a PNG image.
@@ -55,13 +71,14 @@ async def target_unreachable_handler(request, exc: TargetUnreachableError):
     return JSONResponse(status_code=422, content={"detail": str(exc)})
 
 
-@app.get("/health")
+@app.get("/health", tags=["General"])
 def health_check():
     return {"status": "ok"}
 
+#PRACTICE 1
 
 # 1) POST /color/rgb-to-yuv -> JSON in, JSON out (one RGB pixel)
-@app.post("/color/rgb-to-yuv", response_model=YUVOutput)
+@app.post("/color/rgb-to-yuv", response_model=YUVOutput, tags=["Practice 1"])
 def rgb_to_yuv(payload: RGBInput):
     # ColorTranslator works on images (H x W x 3), so the pixel becomes a 1x1 image.
     rgb_pixel = np.array([[[payload.r, payload.g, payload.b]]], dtype=np.float32)
@@ -73,7 +90,7 @@ def rgb_to_yuv(payload: RGBInput):
 # 2) POST /image/resize -> upload an image, get the resized PNG back (FFmpeg)
 # These endpoints are plain `def` (not `async def`) on purpose: the work is blocking
 # (FFmpeg, NumPy), so FastAPI runs them in a worker thread instead of freezing the server.
-@app.post("/image/resize", responses=PNG_RESPONSE, response_class=Response)
+@app.post("/image/resize", responses=PNG_RESPONSE, response_class=Response, tags=["Practice 1"])
 def resize_image(
     file: UploadFile = File(..., description="Image file (JPEG, PNG, ...)"),
     width: int = Query(..., gt=0, le=8192, description="Target width in pixels"),
@@ -88,27 +105,9 @@ def resize_image(
     return Response(content=resized_png, media_type="image/png")
 
 
-# 2b) POST /video/big-buck-bunny/resize -> upload Big Buck Bunny, get resized MP4
-@app.post("/video/big-buck-bunny/resize", responses=MP4_RESPONSE, response_class=Response)
-def resize_big_buck_bunny(
-    file: UploadFile = File(..., description="Big Buck Bunny source video"),
-    width: int = Query(..., gt=0, le=4096, description="Target width in pixels (must be even)"),
-    height: int = Query(..., gt=0, le=4096, description="Target height in pixels (must be even)"),
-):
-    # yuv420p requires even frame dimensions; reject odd sizes before FFmpeg.
-    if width % 2 or height % 2:
-        raise HTTPException(status_code=422, detail="width and height must be even for yuv420p output")
-    resized_mp4 = resize_video_with_ffmpeg(file.file.read(), width, height)
-    filename = f"big-buck-bunny-{width}x{height}.mp4"
-    return Response(
-        content=resized_mp4,
-        media_type="video/mp4",
-        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
-    )
-
 
 # 3) POST /image/chroma -> upload an image, pick 4:4:4 / 4:2:2 / 4:2:0, get it back
-@app.post("/image/chroma", responses=PNG_RESPONSE, response_class=Response)
+@app.post("/image/chroma", responses=PNG_RESPONSE, response_class=Response, tags=["Practice 1"])
 def chroma_subsampling(
     file: UploadFile = File(..., description="Image file (JPEG, PNG, ...)"),
     mode: ChromaMode = Query(ChromaMode.yuv420, description="Chroma subsampling mode"),
@@ -121,7 +120,7 @@ def chroma_subsampling(
 
 
 # 4) POST /jpeg/encode -> run the mini-JPEG, return the sizes and the PSNR
-@app.post("/jpeg/encode", response_model=JPEGEncodeOutput)
+@app.post("/jpeg/encode", response_model=JPEGEncodeOutput, tags=["Practice 1"])
 def jpeg_encode(
     file: UploadFile = File(..., description="Image file (JPEG, PNG, ...)"),
     quality: int = Query(50, ge=1, le=100, description="JPEG quantization quality (1-100)"),
@@ -148,7 +147,7 @@ def jpeg_encode(
 
 
 # 6) POST /battle -> JPEG vs JPEG2000 at (almost) the same file size; returns PSNR and SSIM of both codecs
-@app.post("/battle", response_model=BattleOutput)
+@app.post("/battle", response_model=BattleOutput, tags=["Practice 1"])
 def battle(
     file: UploadFile = File(..., description="Image file (PNG recommended)"),
     target_size_kb: float = Form(..., gt=0, description="Target file size in KB"),
@@ -156,3 +155,28 @@ def battle(
     # int() would turn e.g. 0.0005 KB into 0 bytes, so keep at least 1 byte.
     target_bytes = max(1, int(target_size_kb * 1024))
     return run_battle(file.file.read(), target_bytes)
+
+# SEMINAR 2
+
+# 2) POST /video/big-buck-bunny/resize -> upload Big Buck Bunny, get resized MP4
+@app.post(
+    "/video/big-buck-bunny/resize",
+    responses=MP4_RESPONSE,
+    response_class=Response,
+    tags=["Seminar 2"],
+)
+def resize_big_buck_bunny(
+    file: UploadFile = File(..., description="Big Buck Bunny source video"),
+    width: int = Query(..., gt=0, le=4096, description="Target width in pixels (must be even)"),
+    height: int = Query(..., gt=0, le=4096, description="Target height in pixels (must be even)"),
+):
+    # yuv420p requires even frame dimensions; reject odd sizes before FFmpeg.
+    if width % 2 or height % 2:
+        raise HTTPException(status_code=422, detail="width and height must be even for yuv420p output")
+    resized_mp4 = resize_video_with_ffmpeg(file.file.read(), width, height)
+    filename = f"big-buck-bunny-{width}x{height}.mp4"
+    return Response(
+        content=resized_mp4,
+        media_type="video/mp4",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
