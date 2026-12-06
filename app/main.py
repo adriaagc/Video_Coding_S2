@@ -4,7 +4,14 @@ import numpy as np
 from fastapi import FastAPI, HTTPException, Query, Response, UploadFile, File, Form
 from fastapi.responses import JSONResponse
 
-from app.schemas import ChromaMode, JPEGEncodeOutput, RGBInput, ScaleAlgorithm, YUVOutput, BattleOutput
+from app.schemas import (
+    BattleOutput,
+    ChromaMode,
+    JPEGEncodeOutput,
+    RGBInput,
+    ScaleAlgorithm,
+    YUVOutput,
+)
 from services.color_translator import ColorTranslator
 from services.dct import DCT8x8
 from services.image_ops import (
@@ -14,6 +21,7 @@ from services.image_ops import (
     encode_png,
     resize_with_ffmpeg,
     resize_video_with_ffmpeg,
+    subsample_video_with_ffmpeg,
     subsample_chroma,
 )
 from services.jpeg import mini_jpeg
@@ -179,4 +187,31 @@ def resize_big_buck_bunny(
         content=resized_mp4,
         media_type="video/mp4",
         headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+@app.post(
+    "/video/chroma-subsampling",
+    responses=MP4_RESPONSE,
+    response_class=Response,
+    tags=["Seminar 2"],
+    summary="Apply selected video chroma subsampling and download the MP4",
+    description=(
+        "Upload a source video, choose 4:4:4, 4:2:2, or 4:2:0, and download "
+        "the encoded MP4."
+    ),
+)
+def subsample_video(
+    file: UploadFile = File(..., description="Source video to encode"),
+    mode: ChromaMode = Query(
+        ChromaMode.yuv420,
+        description="Video chroma subsampling mode",
+    ),
+):
+    output = subsample_video_with_ffmpeg(file.file.read(), mode.value)
+    safe_mode = mode.value.replace(":", "-")
+    return Response(
+        content=output,
+        media_type="video/mp4",
+        headers={"Content-Disposition": f'attachment; filename="video-{safe_mode}.mp4"'},
     )

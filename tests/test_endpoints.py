@@ -212,6 +212,50 @@ def test_big_buck_bunny_resize_ffmpeg_timeout_returns_500(client, monkeypatch):
 
 
 # ---------------------------------------------------------------------------
+# POST /video/chroma-subsampling
+# ---------------------------------------------------------------------------
+VIDEO_CHROMA_URL = "/video/chroma-subsampling"
+
+
+def test_video_chroma_endpoint_returns_download_for_selected_mode(client, monkeypatch):
+    source = b"video source bytes"
+    expected_mp4 = b"processed mp4 bytes"
+    calls = []
+
+    def fake_subsample(raw_bytes, mode):
+        calls.append((raw_bytes, mode))
+        return expected_mp4
+
+    monkeypatch.setattr(main_module, "subsample_video_with_ffmpeg", fake_subsample)
+    response = client.post(
+        VIDEO_CHROMA_URL,
+        params={"mode": "4:2:2"},
+        files=upload(source, "source.mp4", "video/mp4"),
+    )
+
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "video/mp4"
+    assert response.headers["content-disposition"] == 'attachment; filename="video-4-2-2.mp4"'
+    assert response.content == expected_mp4
+    assert calls == [(source, "4:2:2")]
+
+
+@pytest.mark.parametrize("mode", ["444", "4:2:1", "4:2:0;bad"])
+def test_video_chroma_endpoint_rejects_unknown_mode(client, monkeypatch, mode):
+    monkeypatch.setattr(
+        main_module,
+        "subsample_video_with_ffmpeg",
+        lambda *args: pytest.fail("must not run for an invalid mode"),
+    )
+    response = client.post(
+        VIDEO_CHROMA_URL,
+        params={"mode": mode},
+        files=upload(b"video input", "source.mp4", "video/mp4"),
+    )
+    assert response.status_code == 422
+
+
+# ---------------------------------------------------------------------------
 # GET /health
 # ---------------------------------------------------------------------------
 def test_health_returns_ok(client):
@@ -668,6 +712,7 @@ def test_battle_corrupted_bytes_return_400(client):
 FILE_ENDPOINTS = [
     pytest.param("/image/resize", {"width": 8, "height": 8}, None, id="resize"),
     pytest.param(BIG_BUCK_BUNNY_URL, {"width": 640, "height": 360}, None, id="big-buck-bunny-resize"),
+    pytest.param(VIDEO_CHROMA_URL, {"mode": "4:2:0"}, None, id="video-chroma-download"),
     pytest.param("/image/chroma", None, None, id="chroma"),
     pytest.param("/jpeg/encode", None, None, id="jpeg-encode"),
     pytest.param("/battle", None, {"target_size_kb": "16"}, id="battle"),

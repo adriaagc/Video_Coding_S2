@@ -30,6 +30,12 @@ CHROMA_FACTORS = {
     "4:2:0": (2, 2),   # half horizontal and half vertical resolution
 }
 
+VIDEO_CHROMA_PIXEL_FORMATS = {
+    "4:4:4": "yuv444p",
+    "4:2:2": "yuv422p",
+    "4:2:0": "yuv420p",
+}
+
 
 def decode_image_rgb(raw_bytes: bytes) -> np.ndarray:
     """Decode an uploaded image file (JPEG, PNG, ...) into an HxWx3 uint8 RGB array."""
@@ -142,6 +148,66 @@ def resize_video_with_ffmpeg(
                     return (job / "output.mp4").read_bytes()
                 except OSError as exc:
                     raise FFmpegError("FFmpeg completed without producing an MP4") from exc
+            if (job / "error").exists():
+                msg = (job / "err").read_text().strip()[-500:]
+                raise InvalidImageError(f"FFmpeg could not process this video: {msg}")
+            time.sleep(0.1)
+        raise FFmpegError("ffmpeg container did not answer in time")
+    finally:
+        shutil.rmtree(job, ignore_errors=True)       # no stale job folders
+
+
+def subsample_video_with_ffmpeg(
+    raw_bytes: bytes,
+    mode: str,
+    timeout: float = 300.0,
+) -> bytes:
+    """Encode a video using the selected chroma format via the FFmpeg worker.
+
+    Use a low-buffering x264 configuration so high-resolution 4:4:4 encoding
+    fits the FFmpeg worker's memory limit.
+    """
+    if not raw_bytes:
+        raise InvalidImageError("Uploaded file is empty")
+
+    try:
+        pixel_format = VIDEO_CHROMA_PIXEL_FORMATS[mode]
+    except KeyError as exc:
+        raise InvalidImageError("Unknown chroma mode; expected 4:4:4, 4:2:2, or 4:2:0") from exc
+
+    job = MEDIA_DIR / uuid.uuid4().hex
+    job.mkdir(parents=True)
+    try:
+        (job / "input").write_bytes(raw_bytes)
+        args = [
+            "-i", "input",
+            "-map", "0:v:0",
+            "-map", "0:a?",
+            "-c:v", "libx264",
+            "-preset", "ultrafast",
+            "-tune", "zerolatency",
+            "-crf", "23",
+            "-threads", "1",
+            "-x264-params", "ref=1:rc-lookahead=0:sync-lookahead=0:mbtree=0",
+            "-pix_fmt", pixel_format,
+            "-c:a", "copy",
+            "-movflags", "+faststart",
+            "-f", "mp4",
+            "output.mp4",
+        ]
+        (job / "cmd").write_text("\n".join(args) + "\n")
+        (job / "ready").touch()                    # signal the worker, always last
+
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            if (job / "done").exists():
+                try:
+                    output = (job / "output.mp4").read_bytes()
+                except OSError as exc:
+                    raise FFmpegError("FFmpeg completed without producing an MP4") from exc
+                if not output:
+                    raise FFmpegError("FFmpeg produced an empty MP4")
+                return output
             if (job / "error").exists():
                 msg = (job / "err").read_text().strip()[-500:]
                 raise InvalidImageError(f"FFmpeg could not process this video: {msg}")
