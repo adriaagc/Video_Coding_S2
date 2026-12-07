@@ -8,7 +8,12 @@ while true; do
     [ -f "${job}ready" ] || continue
     rm -f "${job}ready"          # claim the job so it is not processed twice
 
-    if [ -f "${job}cmd" ]; then
+    if [ -f "${job}probe" ]; then
+      # ffprobe mode: return format and stream metadata as JSON
+      ( cd "$job" && ffprobe -v error -show_format -show_streams -of json input ) \
+        > "${job}output.json" 2> "${job}err"
+      rc=$?
+    elif [ -f "${job}cmd" ]; then
       # generic job: one ffmpeg argument per line, paths relative to the job folder
       set --
       while IFS= read -r line; do set -- "$@" "$line"; done < "${job}cmd"

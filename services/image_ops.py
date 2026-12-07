@@ -4,10 +4,13 @@ These functions raise plain Python exceptions; the API layer decides which
 HTTP status code each one maps to.
 """
 
+import json
+import math
 import os
 import shutil
 import time
 import uuid
+from fractions import Fraction
 from pathlib import Path
 from typing import Optional
 
@@ -215,3 +218,95 @@ def subsample_video_with_ffmpeg(
         raise FFmpegError("ffmpeg container did not answer in time")
     finally:
         shutil.rmtree(job, ignore_errors=True)       # no stale job folders
+
+
+def probe_video_with_ffprobe(raw_bytes: bytes, timeout: float = 60.0) -> dict:
+    """Return useful container/video/audio metadata from ffprobe JSON output."""
+    if not raw_bytes:
+        raise InvalidImageError("Uploaded file is empty")
+
+    job = MEDIA_DIR / uuid.uuid4().hex
+    job.mkdir(parents=True)
+    try:
+        (job / "input").write_bytes(raw_bytes)
+        (job / "probe").touch()
+        (job / "ready").touch()                    # signal the worker, always last
+
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            if (job / "done").exists():
+                try:
+                    result = json.loads((job / "output.json").read_text())
+                except (OSError, json.JSONDecodeError) as exc:
+                    raise FFmpegError("ffprobe returned invalid JSON") from exc
+                return _video_info_from_probe(result, len(raw_bytes))
+            if (job / "error").exists():
+                msg = (job / "err").read_text().strip()[-500:]
+                raise InvalidImageError(f"ffprobe could not read this video: {msg}")
+            time.sleep(0.1)
+        raise FFmpegError("ffprobe worker did not answer in time")
+    finally:
+        shutil.rmtree(job, ignore_errors=True)
+
+
+def _video_info_from_probe(data: dict, uploaded_size: int) -> dict:
+    """Normalize ffprobe's format and stream fields for the API response."""
+    if not isinstance(data, dict):
+        raise InvalidImageError("ffprobe returned an unexpected JSON structure")
+    streams = data.get("streams", [])
+    if not isinstance(streams, list):
+        raise InvalidImageError("ffprobe returned an unexpected stream list")
+    video = next((stream for stream in streams if stream.get("codec_type") == "video"), None)
+    if video is None:
+        raise InvalidImageError("The uploaded file has no video stream")
+    audio = next((stream for stream in streams if stream.get("codec_type") == "audio"), None)
+    container = data.get("format", {})
+    if not isinstance(container, dict):
+        container = {}
+
+    def parse_int(value):
+        try:
+            return int(value)
+        except (TypeError, ValueError):
+            return None
+
+    def parse_float(value):
+        try:
+            parsed = float(value)
+            return parsed if math.isfinite(parsed) else None
+        except (TypeError, ValueError):
+            return None
+
+    def parse_fps(value):
+        if not value or value in {"0/0", "N/A"}:
+            return None
+        try:
+            return round(float(Fraction(value)), 3)
+        except (TypeError, ValueError, ZeroDivisionError):
+            return None
+
+    duration = parse_float(container.get("duration"))
+    if duration is None:
+        duration = parse_float(video.get("duration"))
+
+    size_bytes = parse_int(container.get("size")) or uploaded_size
+    bitrate = parse_int(container.get("bit_rate"))
+    if bitrate is None:
+        bitrate = parse_int(video.get("bit_rate"))
+    if bitrate is None and duration and duration > 0:
+        bitrate = round(size_bytes * 8 / duration)
+
+    return {
+        "container_format": container.get("format_name", "unknown"),
+        "duration_seconds": duration,
+        "size_bytes": size_bytes,
+        "bitrate_bps": bitrate,
+        "video_codec": video.get("codec_name", "unknown"),
+        "profile": video.get("profile"),
+        "level": parse_int(video.get("level")),
+        "width": parse_int(video.get("width")),
+        "height": parse_int(video.get("height")),
+        "fps": parse_fps(video.get("avg_frame_rate") or video.get("r_frame_rate")),
+        "pixel_format": video.get("pix_fmt"),
+        "audio_codec": audio.get("codec_name") if audio else None,
+    }

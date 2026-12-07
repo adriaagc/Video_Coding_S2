@@ -1,7 +1,7 @@
 # AI_CONTEXT.md — Video Coding API (`Video_Coding_S2`)
 
 ## 1. Project Overview
-A containerized FastAPI service for image and video coding experiments (migrated from Seminar 1 into a modular architecture). It exposes Practice 1 image coding endpoints and Seminar 2 video exercises, including Big Buck Bunny resizing and selectable video chroma subsampling with MP4 download (`4:4:4`, `4:2:2`, `4:2:0`). Practice 1 also includes BT.601 RGB-to-YUV conversion, image chroma subsampling, a custom mini-JPEG pipeline (8x8 DCT, quantization, zigzag, RLE, Huffman coding, PSNR), and a JPEG vs. JPEG2000 rate-distortion battle (PSNR & SSIM).
+A containerized FastAPI service for image and video coding experiments (migrated from Seminar 1 into a modular architecture). It exposes Practice 1 image coding endpoints and Seminar 2 video exercises, including Big Buck Bunny resizing, selectable video chroma subsampling with MP4 download (`4:4:4`, `4:2:2`, `4:2:0`), and ffprobe-based video metadata inspection. Practice 1 also includes BT.601 RGB-to-YUV conversion, image chroma subsampling, a custom mini-JPEG pipeline (8x8 DCT, quantization, zigzag, RLE, Huffman coding, PSNR), and a JPEG vs. JPEG2000 rate-distortion battle (PSNR & SSIM).
 
 ---
 
@@ -19,11 +19,11 @@ The system runs as **two unprivileged Docker Compose services** (`UID/GID 10001:
 │   ├── constants.py            # Shared constants (e.g., MAT8 zigzag lookup table)
 │   ├── dct.py                  # 8x8 DCT-II/IDCT, JPEG quantization scaling, RLE, Huffman
 │   ├── dwt.py                  # 2D Discrete Wavelet Transform (PyWavelets bior1.3)
-│   ├── image_ops.py            # OpenCV image operations and FFmpeg image/video worker IPC
+│   ├── image_ops.py            # OpenCV operations and FFmpeg/ffprobe worker IPC
 │   ├── jpeg.py                 # Mini-JPEG luma pipeline orchestrator
 │   └── metrics.py              # PSNR calculation (returns 100.0 when MSE == 0)
 ├── ffmpeg-container/           # Isolated media worker container
-│   ├── Dockerfile              # Alpine 3.21 + static FFmpeg 7.1 (includes libopenjpeg)
+│   ├── Dockerfile              # Alpine 3.21 + static FFmpeg/ffprobe 7.1 (includes libopenjpeg)
 │   └── worker.sh               # POSIX /bin/sh polling loop watching /media/jobs/ every 0.1s
 ├── tests/                      # Pytest verification suite
 │   ├── test_endpoints.py       # FastAPI TestClient & FFmpeg worker integration tests
@@ -60,21 +60,22 @@ The system runs as **two unprivileged Docker Compose services** (`UID/GID 10001:
 
 ## 4. How FFmpeg Is Called (Shared-Volume IPC Protocol)
 
-**CRITICAL:** The `api` container does **not** have `ffmpeg` installed, and must **never** invoke `subprocess.run(["ffmpeg", ...])` directly in production endpoints. (The `ffmpeg_resize` method inside `ColorTranslator` is legacy Seminar 1 code only).
+**CRITICAL:** The `api` container does **not** have `ffmpeg` or `ffprobe` installed, and must **never** invoke either binary directly in production endpoints. (The `ffmpeg_resize` method inside `ColorTranslator` is legacy Seminar 1 code only).
 
-Instead, `services/image_ops.py` (`resize_with_ffmpeg`, `resize_video_with_ffmpeg`, and `subsample_video_with_ffmpeg`) and `services/battle.py` (`_run`) delegate work to the `ffmpeg` container via a file-based job queue in `/media/jobs/<uuid>/`:
+Instead, `services/image_ops.py` (`resize_with_ffmpeg`, `resize_video_with_ffmpeg`, `subsample_video_with_ffmpeg`, and `probe_video_with_ffprobe`) and `services/battle.py` (`_run`) delegate work to the media worker via a file-based job queue in `/media/jobs/<uuid>/`:
 
 1. **API side creates job directory:** `/media/jobs/<uuid4_hex>/` and writes `input` bytes.
-2. **Two job modes supported by `ffmpeg-container/worker.sh`:**
+2. **Three job modes supported by `ffmpeg-container/worker.sh`:**
    - **Generic mode (`cmd` file — preferred for new features):** Write one FFmpeg CLI argument per line into `<job>/cmd` (paths relative to the job directory). `worker.sh` executes:
      `ffmpeg -hide_banner -nostdin -nostats -y "$@"` inside `$job`, redirecting stderr to `<job>/err`.
+   - **Probe mode (`probe` marker):** Touch `<job>/probe`; the worker runs `ffprobe -v error -show_format -show_streams -of json input` and writes JSON to `<job>/output.json`.
    - **Legacy resize mode (`args` file):** Write `width\nheight\n<sws_flag_or_empty>\n` into `<job>/args`; `worker.sh` writes `<job>/output.png`.
 3. **Commit & Poll:**
    - Always touch `<job>/ready` **last** (atomic signal so `worker.sh` never reads half-written files).
    - Poll every `0.1s` until `<job>/done` (read output / `err`) or `<job>/error` (raise `InvalidImageError`), or raise `FFmpegError` after `timeout` (`60.0s`).
    - Always clean up with `shutil.rmtree(job, ignore_errors=True)` inside a `finally:` block.
-4. **Static FFmpeg Binary:**
-   - `ffmpeg-container/Dockerfile` copies the static binary from `mwader/static-ffmpeg:7.1` onto `alpine:3.21` (do not replace with `apk add ffmpeg`, which lacks `libopenjpeg`).
+4. **Static Media Binaries:**
+   - `ffmpeg-container/Dockerfile` copies the static `ffmpeg` and `ffprobe` binaries from `mwader/static-ffmpeg:7.1` onto `alpine:3.21` (do not replace with `apk add ffmpeg`, which lacks `libopenjpeg`).
 
 ---
 

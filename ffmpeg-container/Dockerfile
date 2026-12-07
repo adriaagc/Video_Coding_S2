@@ -10,8 +10,9 @@ RUN addgroup -g 10001 -S appgroup && \
     mkdir -p /media && \
     chown -R 10001:10001 /media
 
-# Copy only the static ffmpeg binary (includes libopenjpeg, ~100 MB, no GUI/audio bloat)
+# Copy the static FFmpeg and ffprobe binaries (includes libopenjpeg, no GUI/audio bloat)
 COPY --from=ffmpeg_bin /ffmpeg /usr/local/bin/ffmpeg
+COPY --from=ffmpeg_bin /ffprobe /usr/local/bin/ffprobe
 
 WORKDIR /media
 

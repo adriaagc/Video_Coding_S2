@@ -84,3 +84,18 @@ class BattleOutput(BaseModel):
     jpeg: JPEGResult
     jpeg2000: JPEG2000Result
     winner: BattleWinner
+
+
+class VideoInfoOutput(BaseModel):
+    container_format: str
+    duration_seconds: float | None = Field(..., description="Duration in seconds")
+    size_bytes: int = Field(..., description="Uploaded container size in bytes")
+    bitrate_bps: int | None = Field(None, description="Average container bitrate in bits per second")
+    video_codec: str
+    profile: str | None = None
+    level: int | None = Field(None, description="Codec level as reported by ffprobe")
+    width: int | None = None
+    height: int | None = None
+    fps: float | None = Field(None, description="Average frame rate in frames per second")
+    pixel_format: str | None = None
+    audio_codec: str | None = None

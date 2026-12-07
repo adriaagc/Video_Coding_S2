@@ -10,6 +10,7 @@ from app.schemas import (
     JPEGEncodeOutput,
     RGBInput,
     ScaleAlgorithm,
+    VideoInfoOutput,
     YUVOutput,
 )
 from services.color_translator import ColorTranslator
@@ -19,6 +20,7 @@ from services.image_ops import (
     InvalidImageError,
     decode_image_rgb,
     encode_png,
+    probe_video_with_ffprobe,
     resize_with_ffmpeg,
     resize_video_with_ffmpeg,
     subsample_video_with_ffmpeg,
@@ -215,3 +217,17 @@ def subsample_video(
         media_type="video/mp4",
         headers={"Content-Disposition": f'attachment; filename="video-{safe_mode}.mp4"'},
     )
+
+
+@app.post(
+    "/video/info",
+    response_model=VideoInfoOutput,
+    tags=["Seminar 2"],
+    summary="Read video metadata with ffprobe",
+    description=(
+        "Upload a video to inspect its container, duration, size, bitrate, "
+        "video codec/profile/level, dimensions, frame rate, pixel format, and audio codec."
+    ),
+)
+def video_info(file: UploadFile = File(..., description="Video file to inspect")):
+    return probe_video_with_ffprobe(file.file.read())
