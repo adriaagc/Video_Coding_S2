@@ -1,7 +1,7 @@
 # AI_CONTEXT.md — Video Coding API (`Video_Coding_S2`)
 
 ## 1. Project Overview
-A containerized FastAPI service for image and video coding experiments (migrated from Seminar 1 into a modular architecture). It exposes Practice 1 image coding endpoints and Seminar 2 video exercises, including Big Buck Bunny resizing, selectable video chroma subsampling with MP4 download (`4:4:4`, `4:2:2`, `4:2:0`), and ffprobe-based video metadata inspection. Practice 1 also includes BT.601 RGB-to-YUV conversion, image chroma subsampling, a custom mini-JPEG pipeline (8x8 DCT, quantization, zigzag, RLE, Huffman coding, PSNR), and a JPEG vs. JPEG2000 rate-distortion battle (PSNR & SSIM).
+A containerized FastAPI service for image and video coding experiments (migrated from Seminar 1 into a modular architecture). It exposes Practice 1 image coding endpoints and Seminar 2 video exercises, including Big Buck Bunny resizing, selectable video chroma subsampling with MP4 download (`4:4:4`, `4:2:2`, `4:2:0`), ffprobe-based video metadata inspection, and a 20-second Big Buck Bunny MP4 with AAC, MP3, and AC3 audio tracks. Practice 1 also includes BT.601 RGB-to-YUV conversion, image chroma subsampling, a custom mini-JPEG pipeline (8x8 DCT, quantization, zigzag, RLE, Huffman coding, PSNR), and a JPEG vs. JPEG2000 rate-distortion battle (PSNR & SSIM).
 
 ---
 
@@ -62,7 +62,7 @@ The system runs as **two unprivileged Docker Compose services** (`UID/GID 10001:
 
 **CRITICAL:** The `api` container does **not** have `ffmpeg` or `ffprobe` installed, and must **never** invoke either binary directly in production endpoints. (The `ffmpeg_resize` method inside `ColorTranslator` is legacy Seminar 1 code only).
 
-Instead, `services/image_ops.py` (`resize_with_ffmpeg`, `resize_video_with_ffmpeg`, `subsample_video_with_ffmpeg`, and `probe_video_with_ffprobe`) and `services/battle.py` (`_run`) delegate work to the media worker via a file-based job queue in `/media/jobs/<uuid>/`:
+Instead, `services/image_ops.py` (`resize_with_ffmpeg`, `resize_video_with_ffmpeg`, `subsample_video_with_ffmpeg`, `probe_video_with_ffprobe`, and `create_bbb_multitrack_mp4`) and `services/battle.py` (`_run`) delegate work to the media worker via a file-based job queue in `/media/jobs/<uuid>/`:
 
 1. **API side creates job directory:** `/media/jobs/<uuid4_hex>/` and writes `input` bytes.
 2. **Three job modes supported by `ffmpeg-container/worker.sh`:**

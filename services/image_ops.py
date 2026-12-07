@@ -222,6 +222,12 @@ def subsample_video_with_ffmpeg(
 
 def probe_video_with_ffprobe(raw_bytes: bytes, timeout: float = 60.0) -> dict:
     """Return useful container/video/audio metadata from ffprobe JSON output."""
+    result = _run_ffprobe_json(raw_bytes, timeout)
+    return _video_info_from_probe(result, len(raw_bytes))
+
+
+def _run_ffprobe_json(raw_bytes: bytes, timeout: float = 60.0) -> dict:
+    """Run ffprobe through the media worker and return its parsed JSON document."""
     if not raw_bytes:
         raise InvalidImageError("Uploaded file is empty")
 
@@ -239,7 +245,7 @@ def probe_video_with_ffprobe(raw_bytes: bytes, timeout: float = 60.0) -> dict:
                     result = json.loads((job / "output.json").read_text())
                 except (OSError, json.JSONDecodeError) as exc:
                     raise FFmpegError("ffprobe returned invalid JSON") from exc
-                return _video_info_from_probe(result, len(raw_bytes))
+                return result
             if (job / "error").exists():
                 msg = (job / "err").read_text().strip()[-500:]
                 raise InvalidImageError(f"ffprobe could not read this video: {msg}")
@@ -247,6 +253,122 @@ def probe_video_with_ffprobe(raw_bytes: bytes, timeout: float = 60.0) -> dict:
         raise FFmpegError("ffprobe worker did not answer in time")
     finally:
         shutil.rmtree(job, ignore_errors=True)
+
+
+def create_bbb_multitrack_mp4(
+    raw_bytes: bytes,
+    timeout: float = 300.0,
+) -> tuple[bytes, list[dict]]:
+    """Cut a video to 20 seconds and package video plus three audio encodings.
+
+    The video is stream-copied; all audio tracks are encoded from the source's
+    first audio stream: AAC mono at 128 kb/s, MP3 stereo at 96 kb/s, and AC3
+    stereo at 192 kb/s. The result is checked with ffprobe before it is returned.
+    """
+    if not raw_bytes:
+        raise InvalidImageError("Uploaded file is empty")
+
+    source_probe = _run_ffprobe_json(raw_bytes)
+    source_info = _video_info_from_probe(source_probe, len(raw_bytes))
+    source_streams = source_probe.get("streams", [])
+    if not any(stream.get("codec_type") == "audio" for stream in source_streams):
+        raise InvalidImageError("The uploaded video must contain an audio stream")
+    source_duration = source_info.get("duration_seconds")
+    if source_duration is not None and source_duration < 20:
+        raise InvalidImageError("The uploaded video must be at least 20 seconds long")
+
+    job = MEDIA_DIR / uuid.uuid4().hex
+    job.mkdir(parents=True)
+    try:
+        (job / "input").write_bytes(raw_bytes)
+        args = [
+            "-i", "input",
+            "-t", "20",
+            "-map", "0:v:0",
+            "-map", "0:a:0",
+            "-map", "0:a:0",
+            "-map", "0:a:0",
+            "-c:v", "copy",
+            "-c:a:0", "aac",
+            "-ac:a:0", "1",
+            "-b:a:0", "128k",
+            "-metadata:s:a:0", "title=AAC mono (128 kb/s)",
+            "-c:a:1", "libmp3lame",
+            "-ac:a:1", "2",
+            "-b:a:1", "96k",
+            "-metadata:s:a:1", "title=MP3 stereo (96 kb/s)",
+            "-c:a:2", "ac3",
+            "-ac:a:2", "2",
+            "-b:a:2", "192k",
+            "-metadata:s:a:2", "title=AC3 stereo (192 kb/s)",
+            "-disposition:a:0", "default",
+            "-disposition:a:1", "0",
+            "-disposition:a:2", "0",
+            "-map_metadata", "-1",
+            "-map_chapters", "-1",
+            "-movflags", "+faststart",
+            "-f", "mp4",
+            "output.mp4",
+        ]
+        (job / "cmd").write_text("\n".join(args) + "\n")
+        (job / "ready").touch()                    # signal the worker, always last
+
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            if (job / "done").exists():
+                try:
+                    output = (job / "output.mp4").read_bytes()
+                except OSError as exc:
+                    raise FFmpegError("FFmpeg completed without producing an MP4") from exc
+                if not output:
+                    raise FFmpegError("FFmpeg produced an empty MP4")
+                break
+            if (job / "error").exists():
+                msg = (job / "err").read_text().strip()[-1000:]
+                raise InvalidImageError(f"FFmpeg could not create the four-track MP4: {msg}")
+            time.sleep(0.1)
+        else:
+            raise FFmpegError("ffmpeg container did not answer in time")
+    finally:
+        shutil.rmtree(job, ignore_errors=True)
+
+    final_probe = _run_ffprobe_json(output)
+    streams = final_probe.get("streams", [])
+    videos = [stream for stream in streams if stream.get("codec_type") == "video"]
+    audios = [stream for stream in streams if stream.get("codec_type") == "audio"]
+    if len(videos) != 1 or len(audios) != 3 or len(streams) != 4:
+        raise FFmpegError("ffprobe did not find exactly one video track and three audio tracks")
+
+    expected_audio = [("aac", 1), ("mp3", 2), ("ac3", 2)]
+    for stream, (codec, channels) in zip(audios, expected_audio):
+        if stream.get("codec_name") != codec or stream.get("channels") != channels:
+            raise FFmpegError("ffprobe found an unexpected audio codec or channel count")
+
+    final_info = _video_info_from_probe(final_probe, len(output))
+    duration = final_info.get("duration_seconds")
+    if duration is not None and not 19.5 <= duration <= 20.5:
+        raise FFmpegError(f"Expected a 20-second output, ffprobe reported {duration:.3f} seconds")
+
+    track_summaries = []
+    for stream in streams:
+        tags = stream.get("tags", {})
+        track_summaries.append({
+            "index": stream.get("index"),
+            "codec_type": stream.get("codec_type"),
+            "codec_name": stream.get("codec_name"),
+            "profile": stream.get("profile"),
+            "width": stream.get("width"),
+            "height": stream.get("height"),
+            "pixel_format": stream.get("pix_fmt"),
+            "channels": stream.get("channels"),
+            "channel_layout": stream.get("channel_layout"),
+            "sample_rate": stream.get("sample_rate"),
+            "bit_rate": stream.get("bit_rate"),
+            "duration": stream.get("duration"),
+            "title": tags.get("title"),
+        })
+
+    return output, track_summaries
 
 
 def _video_info_from_probe(data: dict, uploaded_size: int) -> dict:

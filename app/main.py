@@ -1,3 +1,4 @@
+import json
 from typing import Optional
 
 import numpy as np
@@ -16,6 +17,7 @@ from app.schemas import (
 from services.color_translator import ColorTranslator
 from services.dct import DCT8x8
 from services.image_ops import (
+    create_bbb_multitrack_mp4,
     FFmpegError,
     InvalidImageError,
     decode_image_rgb,
@@ -61,6 +63,23 @@ MP4_RESPONSE = {
     200: {
         "description": "The resized video",
         "content": {"video/mp4": {"schema": {"type": "string", "format": "binary"}}},
+    }
+}
+
+BBB_MULTITRACK_RESPONSE = {
+    200: {
+        "description": "Downloadable 20-second MP4; track details are in the response headers.",
+        "content": {"video/mp4": {"schema": {"type": "string", "format": "binary"}}},
+        "headers": {
+            "X-Video-Track-Count": {
+                "description": "FFprobe-verified number of streams (one video and three audio).",
+                "schema": {"type": "integer"},
+            },
+            "X-FFprobe-Streams": {
+                "description": "Compact JSON list of the four FFprobe stream records.",
+                "schema": {"type": "string"},
+            },
+        },
     }
 }
 
@@ -231,3 +250,32 @@ def subsample_video(
 )
 def video_info(file: UploadFile = File(..., description="Video file to inspect")):
     return probe_video_with_ffprobe(file.file.read())
+
+
+@app.post(
+    "/video/big-buck-bunny/multitrack",
+    responses=BBB_MULTITRACK_RESPONSE,
+    response_class=Response,
+    tags=["Seminar 2"],
+    summary="Create a 20-second MP4 with three audio tracks",
+    description=(
+        "Upload Big Buck Bunny. The endpoint cuts the first 20 seconds, keeps "
+        "the video stream, and creates AAC mono (128 kb/s), MP3 stereo (96 kb/s), "
+        "and AC3 stereo (192 kb/s) audio tracks from its first audio stream. "
+        "The response is a downloadable MP4. X-FFprobe-Streams contains the "
+        "FFprobe-verified video and audio stream details."
+    ),
+)
+def create_bbb_multitrack(
+    file: UploadFile = File(..., description="Big Buck Bunny source video (at least 20 seconds, with audio)"),
+):
+    output, tracks = create_bbb_multitrack_mp4(file.file.read())
+    return Response(
+        content=output,
+        media_type="video/mp4",
+        headers={
+            "Content-Disposition": 'attachment; filename="big-buck-bunny-20s-multitrack.mp4"',
+            "X-Video-Track-Count": str(len(tracks)),
+            "X-FFprobe-Streams": json.dumps(tracks, separators=(",", ":"), ensure_ascii=True),
+        },
+    )
