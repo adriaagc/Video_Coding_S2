@@ -99,3 +99,14 @@ class VideoInfoOutput(BaseModel):
     fps: float | None = Field(None, description="Average frame rate in frames per second")
     pixel_format: str | None = None
     audio_codec: str | None = None
+
+
+class VideoTrackOutput(BaseModel):
+    index: int
+    type: str
+    codec: str
+
+
+class VideoTracksOutput(BaseModel):
+    track_count: int
+    tracks: list[VideoTrackOutput]

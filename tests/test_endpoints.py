@@ -526,6 +526,40 @@ def test_chroma_corrupted_bytes_return_400(client):
 
 
 # ---------------------------------------------------------------------------
+# POST /video/tracks
+# ---------------------------------------------------------------------------
+VIDEO_TRACKS_URL = "/video/tracks"
+
+
+def test_video_tracks_returns_count_type_and_codec_for_each_track(client, monkeypatch):
+    uploaded_bytes = b"synthetic MP4 upload"
+    expected = {
+        "track_count": 4,
+        "tracks": [
+            {"index": 0, "type": "video", "codec": "h264"},
+            {"index": 1, "type": "audio", "codec": "aac"},
+            {"index": 2, "type": "audio", "codec": "mp3"},
+            {"index": 3, "type": "audio", "codec": "ac3"},
+        ],
+    }
+    calls = []
+
+    def fake_inspect(raw_bytes):
+        calls.append(raw_bytes)
+        return expected
+
+    monkeypatch.setattr(main_module, "inspect_video_tracks", fake_inspect)
+    response = client.post(
+        VIDEO_TRACKS_URL,
+        files=upload(uploaded_bytes, "exercise5.mp4", "video/mp4"),
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.json() == expected
+    assert calls == [uploaded_bytes]
+
+
+# ---------------------------------------------------------------------------
 # POST /jpeg/encode
 # ---------------------------------------------------------------------------
 JPEG_URL = "/jpeg/encode"
@@ -713,6 +747,7 @@ FILE_ENDPOINTS = [
     pytest.param("/image/resize", {"width": 8, "height": 8}, None, id="resize"),
     pytest.param(BIG_BUCK_BUNNY_URL, {"width": 640, "height": 360}, None, id="big-buck-bunny-resize"),
     pytest.param(VIDEO_CHROMA_URL, {"mode": "4:2:0"}, None, id="video-chroma-download"),
+    pytest.param(VIDEO_TRACKS_URL, None, None, id="video-tracks"),
     pytest.param("/image/chroma", None, None, id="chroma"),
     pytest.param("/jpeg/encode", None, None, id="jpeg-encode"),
     pytest.param("/battle", None, {"target_size_kb": "16"}, id="battle"),

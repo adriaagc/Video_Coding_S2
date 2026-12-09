@@ -12,6 +12,7 @@ from app.schemas import (
     RGBInput,
     ScaleAlgorithm,
     VideoInfoOutput,
+    VideoTracksOutput,
     YUVOutput,
 )
 from services.color_translator import ColorTranslator
@@ -23,6 +24,7 @@ from services.image_ops import (
     decode_image_rgb,
     encode_png,
     probe_video_with_ffprobe,
+    inspect_video_tracks,
     resize_with_ffmpeg,
     resize_video_with_ffmpeg,
     subsample_video_with_ffmpeg,
@@ -250,6 +252,17 @@ def subsample_video(
 )
 def video_info(file: UploadFile = File(..., description="Video file to inspect")):
     return probe_video_with_ffprobe(file.file.read())
+
+
+@app.post(
+    "/video/tracks",
+    response_model=VideoTracksOutput,
+    tags=["Seminar 2"],
+    summary="Count and identify video tracks",
+    description="Upload an MP4 to get its stream count and each stream's media type and codec.",
+)
+def video_tracks(file: UploadFile = File(..., description="MP4 video file to inspect")):
+    return inspect_video_tracks(file.file.read())
 
 
 @app.post(

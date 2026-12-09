@@ -92,3 +92,13 @@ Instead, `services/image_ops.py` (`resize_with_ffmpeg`, `resize_video_with_ffmpe
   - Generate all test images deterministically in memory using `NumPy` (fixed `np.random.default_rng(seed)`) + `Pillow` + `io.BytesIO` — never rely on external image files on disk.
   - Validate binary image responses by checking status `200`, `content-type: image/png`, the 8-byte PNG signature, and full `Image.open(...).load()` decoding.
   - Test custom exception handlers (`InvalidImageError`, `FFmpegError`, `TargetUnreachableError`) via `monkeypatch`.
+
+## 6. Exercise 6: MP4 Track Inspection
+
+- `POST /video/tracks` accepts an uploaded MP4 and returns `track_count` and a `tracks` list with each stream's `index`, `type`, and `codec`.
+- The endpoint calls `inspect_video_tracks` in `services/image_ops.py`, which obtains ffprobe JSON through the shared-volume worker protocol. Do not invoke ffprobe directly from the API container.
+- The test `test_video_tracks_returns_count_type_and_codec_for_each_track` in `tests/test_endpoints.py` checks the HTTP response and upload wiring with mocked probe results for one H.264 video stream and AAC, MP3, and AC3 audio streams. It does not probe an actual exercise 5 output file.
+
+## 7. Local Docker Notes (Windows)
+
+- `ffmpeg-container/worker.sh` must use LF line endings. CRLF endings caused Alpine `/bin/sh` parse errors (`: not found` and `unexpected word`), leaving the ffmpeg service unhealthy. In VS Code, change the file's line ending indicator from CRLF to LF and save.

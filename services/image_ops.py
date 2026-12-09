@@ -226,6 +226,23 @@ def probe_video_with_ffprobe(raw_bytes: bytes, timeout: float = 60.0) -> dict:
     return _video_info_from_probe(result, len(raw_bytes))
 
 
+def inspect_video_tracks(raw_bytes: bytes, timeout: float = 60.0) -> dict:
+    """Return the number, media type, and codec of each ffprobe stream."""
+    result = _run_ffprobe_json(raw_bytes, timeout)
+    if not isinstance(result, dict) or not isinstance(result.get("streams", []), list):
+        raise InvalidImageError("ffprobe returned an unexpected stream list")
+    tracks = []
+    for stream in result.get("streams", []):
+        if not isinstance(stream, dict):
+            raise InvalidImageError("ffprobe returned an unexpected stream record")
+        tracks.append({
+            "index": stream.get("index", len(tracks)),
+            "type": stream.get("codec_type", "unknown"),
+            "codec": stream.get("codec_name", "unknown"),
+        })
+    return {"track_count": len(tracks), "tracks": tracks}
+
+
 def _run_ffprobe_json(raw_bytes: bytes, timeout: float = 60.0) -> dict:
     """Run ffprobe through the media worker and return its parsed JSON document."""
     if not raw_bytes:
