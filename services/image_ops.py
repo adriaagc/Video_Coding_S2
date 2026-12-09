@@ -220,6 +220,56 @@ def subsample_video_with_ffmpeg(
         shutil.rmtree(job, ignore_errors=True)       # no stale job folders
 
 
+def visualize_macroblocks_and_motion_vectors(
+    raw_bytes: bytes,
+    timeout: float = 300.0,
+) -> bytes:
+    """Overlay 16x16 macroblock boundaries and decoded motion vectors on a video."""
+    if not raw_bytes:
+        raise InvalidImageError("Uploaded file is empty")
+
+    job = MEDIA_DIR / uuid.uuid4().hex
+    job.mkdir(parents=True)
+    try:
+        (job / "input").write_bytes(raw_bytes)
+        args = [
+            "-flags2", "+export_mvs",
+            "-i", "input",
+            "-map", "0:v:0",
+            "-map", "0:a?",
+            "-vf", "drawgrid=width=16:height=16:thickness=1:color=red@0.55,codecview=mv=pf+bf+bb",
+            "-c:v", "libx264",
+            "-preset", "ultrafast",
+            "-crf", "20",
+            "-threads", "1",
+            "-pix_fmt", "yuv420p",
+            "-c:a", "copy",
+            "-movflags", "+faststart",
+            "-f", "mp4",
+            "output.mp4",
+        ]
+        (job / "cmd").write_text("\n".join(args) + "\n")
+        (job / "ready").touch()
+
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            if (job / "done").exists():
+                try:
+                    output = (job / "output.mp4").read_bytes()
+                except OSError as exc:
+                    raise FFmpegError("FFmpeg completed without producing an MP4") from exc
+                if not output:
+                    raise FFmpegError("FFmpeg produced an empty MP4")
+                return output
+            if (job / "error").exists():
+                msg = (job / "err").read_text().strip()[-1000:]
+                raise InvalidImageError(f"FFmpeg could not visualize this video: {msg}")
+            time.sleep(0.1)
+        raise FFmpegError("ffmpeg worker did not answer in time")
+    finally:
+        shutil.rmtree(job, ignore_errors=True)
+
+
 def probe_video_with_ffprobe(raw_bytes: bytes, timeout: float = 60.0) -> dict:
     """Return useful container/video/audio metadata from ffprobe JSON output."""
     result = _run_ffprobe_json(raw_bytes, timeout)

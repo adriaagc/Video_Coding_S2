@@ -99,6 +99,12 @@ Instead, `services/image_ops.py` (`resize_with_ffmpeg`, `resize_video_with_ffmpe
 - The endpoint calls `inspect_video_tracks` in `services/image_ops.py`, which obtains ffprobe JSON through the shared-volume worker protocol. Do not invoke ffprobe directly from the API container.
 - The test `test_video_tracks_returns_count_type_and_codec_for_each_track` in `tests/test_endpoints.py` checks the HTTP response and upload wiring with mocked probe results for one H.264 video stream and AAC, MP3, and AC3 audio streams. It does not probe an actual exercise 5 output file.
 
+## 7. Exercise 7: Macroblocks and Motion Vectors
+
+- `POST /video/macroblocks-motion-vectors` accepts a video upload and returns a downloadable MP4.
+- `services/image_ops.py` sends an FFmpeg worker job that enables decoded motion-vector export, overlays vectors with FFmpeg's `codecview` filter, and draws a 16x16 pixel grid with `drawgrid` as a macroblock-boundary visualization. Motion vector visibility depends on the input codec and whether it supplies vector side data.
+- The endpoint test checks upload handling and the downloadable MP4 response with the processing function mocked. The video processing itself must be exercised through the Docker FFmpeg worker.
+
 ## 7. Local Docker Notes (Windows)
 
 - `ffmpeg-container/worker.sh` must use LF line endings. CRLF endings caused Alpine `/bin/sh` parse errors (`: not found` and `unexpected word`), leaving the ffmpeg service unhealthy. In VS Code, change the file's line ending indicator from CRLF to LF and save.

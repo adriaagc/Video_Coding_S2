@@ -28,6 +28,7 @@ from services.image_ops import (
     resize_with_ffmpeg,
     resize_video_with_ffmpeg,
     subsample_video_with_ffmpeg,
+    visualize_macroblocks_and_motion_vectors,
     subsample_chroma,
 )
 from services.jpeg import mini_jpeg
@@ -237,6 +238,29 @@ def subsample_video(
         content=output,
         media_type="video/mp4",
         headers={"Content-Disposition": f'attachment; filename="video-{safe_mode}.mp4"'},
+    )
+
+
+@app.post(
+    "/video/macroblocks-motion-vectors",
+    responses=MP4_RESPONSE,
+    response_class=Response,
+    tags=["Seminar 2"],
+    summary="Visualize macroblocks and motion vectors",
+    description=(
+        "Upload a video and download an MP4 with a 16x16 macroblock grid and "
+        "FFmpeg-decoded motion vectors overlaid. Motion vectors depend on the "
+        "input codec exposing vector side data."
+    ),
+)
+def video_macroblocks_motion_vectors(
+    file: UploadFile = File(..., description="Source video to visualize"),
+):
+    output = visualize_macroblocks_and_motion_vectors(file.file.read())
+    return Response(
+        content=output,
+        media_type="video/mp4",
+        headers={"Content-Disposition": 'attachment; filename="macroblocks-motion-vectors.mp4"'},
     )
 
 
