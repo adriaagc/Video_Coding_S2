@@ -286,6 +286,34 @@ def test_video_macroblocks_motion_vectors_returns_mp4(client, monkeypatch):
 
 
 # ---------------------------------------------------------------------------
+# POST /video/yuv-histogram
+# ---------------------------------------------------------------------------
+VIDEO_YUV_HISTOGRAM_URL = "/video/yuv-histogram"
+
+
+def test_video_yuv_histogram_returns_mp4(client, monkeypatch):
+    source = b"video source bytes"
+    expected_mp4 = b"YUV histogram video bytes"
+    calls = []
+
+    def fake_histogram(raw_bytes):
+        calls.append(raw_bytes)
+        return expected_mp4
+
+    monkeypatch.setattr(main_module, "create_yuv_histogram_video", fake_histogram)
+    response = client.post(
+        VIDEO_YUV_HISTOGRAM_URL,
+        files=upload(source, "source.mp4", "video/mp4"),
+    )
+
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "video/mp4"
+    assert response.headers["content-disposition"] == 'attachment; filename="yuv-histogram.mp4"'
+    assert response.content == expected_mp4
+    assert calls == [source]
+
+
+# ---------------------------------------------------------------------------
 # GET /health
 # ---------------------------------------------------------------------------
 def test_health_returns_ok(client):
@@ -778,6 +806,7 @@ FILE_ENDPOINTS = [
     pytest.param(BIG_BUCK_BUNNY_URL, {"width": 640, "height": 360}, None, id="big-buck-bunny-resize"),
     pytest.param(VIDEO_CHROMA_URL, {"mode": "4:2:0"}, None, id="video-chroma-download"),
     pytest.param(VIDEO_MACROBLOCKS_URL, None, None, id="video-macroblocks-motion-vectors"),
+    pytest.param(VIDEO_YUV_HISTOGRAM_URL, None, None, id="video-yuv-histogram"),
     pytest.param(VIDEO_TRACKS_URL, None, None, id="video-tracks"),
     pytest.param("/image/chroma", None, None, id="chroma"),
     pytest.param("/jpeg/encode", None, None, id="jpeg-encode"),

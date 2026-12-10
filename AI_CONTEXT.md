@@ -105,6 +105,12 @@ Instead, `services/image_ops.py` (`resize_with_ffmpeg`, `resize_video_with_ffmpe
 - `services/image_ops.py` sends an FFmpeg worker job that enables decoded motion-vector export, overlays vectors with FFmpeg's `codecview` filter, and draws a 16x16 pixel grid with `drawgrid` as a macroblock-boundary visualization. Motion vector visibility depends on the input codec and whether it supplies vector side data.
 - The endpoint test checks upload handling and the downloadable MP4 response with the processing function mocked. The video processing itself must be exercised through the Docker FFmpeg worker.
 
+## 8. Exercise 8: YUV Histogram Video
+
+- `POST /video/yuv-histogram` accepts a video upload and returns a downloadable MP4 containing the Y, U, and V histograms in parade layout.
+- `services/image_ops.py` runs `format=yuv420p,histogram=display_mode=parade:components=7` through the FFmpeg worker. The `format` filter ensures the histogram is computed from YUV planes; component bits 1, 2, and 4 select Y, U, and V, and `display_mode=parade` lays them out side by side.
+- The endpoint test checks upload handling and the downloadable MP4 response with the processing function mocked. Verify actual filter output through the Docker FFmpeg worker.
+
 ## 7. Local Docker Notes (Windows)
 
 - `ffmpeg-container/worker.sh` must use LF line endings. CRLF endings caused Alpine `/bin/sh` parse errors (`: not found` and `unexpected word`), leaving the ffmpeg service unhealthy. In VS Code, change the file's line ending indicator from CRLF to LF and save.

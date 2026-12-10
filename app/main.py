@@ -19,6 +19,7 @@ from services.color_translator import ColorTranslator
 from services.dct import DCT8x8
 from services.image_ops import (
     create_bbb_multitrack_mp4,
+    create_yuv_histogram_video,
     FFmpegError,
     InvalidImageError,
     decode_image_rgb,
@@ -261,6 +262,28 @@ def video_macroblocks_motion_vectors(
         content=output,
         media_type="video/mp4",
         headers={"Content-Disposition": 'attachment; filename="macroblocks-motion-vectors.mp4"'},
+    )
+
+
+@app.post(
+    "/video/yuv-histogram",
+    responses=MP4_RESPONSE,
+    response_class=Response,
+    tags=["Seminar 2"],
+    summary="Create a video showing the YUV histogram",
+    description=(
+        "Upload a video and download an MP4 showing the Y, U, and V histograms "
+        "in a three-panel parade layout."
+    ),
+)
+def video_yuv_histogram(
+    file: UploadFile = File(..., description="Source video for the YUV histogram"),
+):
+    output = create_yuv_histogram_video(file.file.read())
+    return Response(
+        content=output,
+        media_type="video/mp4",
+        headers={"Content-Disposition": 'attachment; filename="yuv-histogram.mp4"'},
     )
 
 

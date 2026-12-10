@@ -270,6 +270,51 @@ def visualize_macroblocks_and_motion_vectors(
         shutil.rmtree(job, ignore_errors=True)
 
 
+def create_yuv_histogram_video(raw_bytes: bytes, timeout: float = 300.0) -> bytes:
+    """Render a Y, U, and V histogram video from an uploaded video."""
+    if not raw_bytes:
+        raise InvalidImageError("Uploaded file is empty")
+
+    job = MEDIA_DIR / uuid.uuid4().hex
+    job.mkdir(parents=True)
+    try:
+        (job / "input").write_bytes(raw_bytes)
+        args = [
+            "-i", "input",
+            "-map", "0:v:0",
+            "-vf", "format=yuv420p,histogram=display_mode=parade:components=7",
+            "-an",
+            "-c:v", "libx264",
+            "-preset", "ultrafast",
+            "-crf", "20",
+            "-threads", "1",
+            "-pix_fmt", "yuv420p",
+            "-movflags", "+faststart",
+            "-f", "mp4",
+            "output.mp4",
+        ]
+        (job / "cmd").write_text("\n".join(args) + "\n")
+        (job / "ready").touch()
+
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            if (job / "done").exists():
+                try:
+                    output = (job / "output.mp4").read_bytes()
+                except OSError as exc:
+                    raise FFmpegError("FFmpeg completed without producing an MP4") from exc
+                if not output:
+                    raise FFmpegError("FFmpeg produced an empty MP4")
+                return output
+            if (job / "error").exists():
+                msg = (job / "err").read_text().strip()[-1000:]
+                raise InvalidImageError(f"FFmpeg could not create the YUV histogram video: {msg}")
+            time.sleep(0.1)
+        raise FFmpegError("ffmpeg worker did not answer in time")
+    finally:
+        shutil.rmtree(job, ignore_errors=True)
+
+
 def probe_video_with_ffprobe(raw_bytes: bytes, timeout: float = 60.0) -> dict:
     """Return useful container/video/audio metadata from ffprobe JSON output."""
     result = _run_ffprobe_json(raw_bytes, timeout)
