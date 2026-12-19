@@ -10,8 +10,13 @@ while true; do
 
     if [ -f "${job}probe" ]; then
       # ffprobe mode: return format and stream metadata as JSON
-      ( cd "$job" && ffprobe -v error -show_format -show_streams -of json input ) \
-        > "${job}output.json" 2> "${job}err"
+      if [ -f "${job}frames" ]; then
+        ( cd "$job" && ffprobe -v error -select_streams v:0 -show_entries frame=pict_type,pkt_size -of json input ) \
+          > "${job}output.json" 2> "${job}err"
+      else
+        ( cd "$job" && ffprobe -v error -show_format -show_streams -of json input ) \
+          > "${job}output.json" 2> "${job}err"
+      fi
       rc=$?
     elif [ -f "${job}cmd" ]; then
       # generic job: one ffmpeg argument per line, paths relative to the job folder

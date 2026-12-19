@@ -32,7 +32,7 @@ import app.main as main_module
 from app.schemas import BattleOutput, ChromaMode, ScaleAlgorithm
 from services.battle import TargetUnreachableError
 from services.color_translator import ColorTranslator
-from services.image_ops import FFmpegError, InvalidImageError, resize_with_ffmpeg
+from services.image_ops import FFmpegError, InvalidImageError, _summarize_gop_frames, resize_with_ffmpeg
 
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 CORRUPTED_BYTES = b"this is plain text, definitely not an image"
@@ -289,6 +289,56 @@ def test_video_macroblocks_motion_vectors_returns_mp4(client, monkeypatch):
 # POST /video/yuv-histogram
 # ---------------------------------------------------------------------------
 VIDEO_YUV_HISTOGRAM_URL = "/video/yuv-histogram"
+
+GOP_URL = "/video/gop-explorer"
+
+
+def test_gop_explorer_returns_frame_summary(client, monkeypatch):
+    expected = {
+        "g": 12, "bf": 2,
+        "summary": {
+            "total_frames": 3, "total_size_bytes": 60,
+            "counts": {"I": 1, "P": 1, "B": 1},
+            "average_size_bytes": {"I": 30, "P": 20, "B": 10},
+        },
+        "frames": [
+            {"index": 0, "type": "I", "size_bytes": 30},
+            {"index": 1, "type": "B", "size_bytes": 10},
+            {"index": 2, "type": "P", "size_bytes": 20},
+        ],
+    }
+    calls = []
+
+    def fake_explore(raw, g, bf):
+        calls.append((raw, g, bf))
+        return expected
+
+    monkeypatch.setattr(main_module, "explore_gop", fake_explore)
+    response = client.post(GOP_URL, params={"g": 12, "bf": 2}, files=upload(b"video"))
+    assert response.status_code == 200
+    assert response.json() == expected
+    assert calls == [(b"video", 12, 2)]
+
+
+@pytest.mark.parametrize("params", [{"g": 0}, {"bf": -1}, {"bf": 17}, {"g": 1, "bf": 1}])
+def test_gop_explorer_rejects_invalid_parameters(client, monkeypatch, params):
+    monkeypatch.setattr(main_module, "explore_gop", lambda *args: pytest.fail("must not encode"))
+    response = client.post(GOP_URL, params=params, files=upload(b"video"))
+    assert response.status_code == 422
+
+
+def test_gop_frame_summary_uses_packet_sizes_and_handles_missing_types():
+    result = _summarize_gop_frames({"frames": [
+        {"pict_type": "I", "pkt_size": "100"},
+        {"pict_type": "P", "pkt_size": "20"},
+        {"pict_type": "P", "pkt_size": "40"},
+    ]})
+    assert result["summary"] == {
+        "total_frames": 3, "total_size_bytes": 160,
+        "counts": {"I": 1, "P": 2, "B": 0},
+        "average_size_bytes": {"I": 100, "P": 30, "B": None},
+    }
+    assert result["frames"][2] == {"index": 2, "type": "P", "size_bytes": 40}
 
 
 def test_video_yuv_histogram_returns_mp4(client, monkeypatch):

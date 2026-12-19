@@ -8,6 +8,7 @@ from fastapi.responses import JSONResponse
 from app.schemas import (
     BattleOutput,
     ChromaMode,
+    GOPExplorerOutput,
     JPEGEncodeOutput,
     RGBInput,
     ScaleAlgorithm,
@@ -24,6 +25,7 @@ from services.image_ops import (
     InvalidImageError,
     decode_image_rgb,
     encode_png,
+    explore_gop,
     probe_video_with_ffprobe,
     inspect_video_tracks,
     resize_with_ffmpeg,
@@ -285,6 +287,23 @@ def video_yuv_histogram(
         media_type="video/mp4",
         headers={"Content-Disposition": 'attachment; filename="yuv-histogram.mp4"'},
     )
+
+
+@app.post(
+    "/video/gop-explorer",
+    response_model=GOPExplorerOutput,
+    tags=["Seminar 2"],
+    summary="Explore encoded GOP frame types and sizes",
+    description="Encode up to 15 seconds of video and report frame sizes in presentation order.",
+)
+def video_gop_explorer(
+    file: UploadFile = File(..., description="Source video"),
+    g: int = Query(250, ge=1, le=2147483647, description="Maximum GOP size"),
+    bf: int = Query(3, ge=0, le=16, description="Maximum consecutive B-frames"),
+):
+    if g == 1 and bf != 0:
+        raise HTTPException(status_code=422, detail="bf must be 0 when g is 1")
+    return explore_gop(file.file.read(), g, bf)
 
 
 @app.post(

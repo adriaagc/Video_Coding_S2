@@ -110,3 +110,23 @@ class VideoTrackOutput(BaseModel):
 class VideoTracksOutput(BaseModel):
     track_count: int
     tracks: list[VideoTrackOutput]
+
+
+class GOPFrame(BaseModel):
+    index: int
+    type: str
+    size_bytes: int
+
+
+class GOPStats(BaseModel):
+    total_frames: int
+    total_size_bytes: int
+    counts: dict[str, int]
+    average_size_bytes: dict[str, float | None]
+
+
+class GOPExplorerOutput(BaseModel):
+    g: int
+    bf: int
+    summary: GOPStats
+    frames: list[GOPFrame]

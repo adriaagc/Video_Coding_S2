@@ -111,6 +111,13 @@ Instead, `services/image_ops.py` (`resize_with_ffmpeg`, `resize_video_with_ffmpe
 - `services/image_ops.py` runs `format=yuv420p,histogram=display_mode=parade:components=7` through the FFmpeg worker. The `format` filter ensures the histogram is computed from YUV planes; component bits 1, 2, and 4 select Y, U, and V, and `display_mode=parade` lays them out side by side.
 - The endpoint test checks upload handling and the downloadable MP4 response with the processing function mocked. Verify actual filter output through the Docker FFmpeg worker.
 
-## 7. Local Docker Notes (Windows)
+## 9. GOP Explorer
+
+- `POST /video/gop-explorer` accepts a video file and query parameters `g` (default 250, minimum 1) and `bf` (default 3, range 0–16). Set `bf=0` when `g=1`.
+- The worker encodes up to 15 seconds using libx264, CRF 23, the requested GOP and B-frame settings, and no audio. Scene cuts can produce I-frames before the maximum GOP interval.
+- A second worker job probes the encoded frames with `-show_entries frame=pict_type,pkt_size`. The response lists frames in presentation order with zero-based indices.
+- The summary counts I, P and B frames and sums their packet sizes. `total_size_bytes` excludes MP4 container overhead. An average is null when that frame type is absent. Temporary job files are removed after processing.
+
+## 10. Local Docker Notes (Windows)
 
 - `ffmpeg-container/worker.sh` must use LF line endings. CRLF endings caused Alpine `/bin/sh` parse errors (`: not found` and `unexpected word`), leaving the ffmpeg service unhealthy. In VS Code, change the file's line ending indicator from CRLF to LF and save.

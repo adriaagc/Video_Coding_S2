@@ -338,7 +338,7 @@ def inspect_video_tracks(raw_bytes: bytes, timeout: float = 60.0) -> dict:
     return {"track_count": len(tracks), "tracks": tracks}
 
 
-def _run_ffprobe_json(raw_bytes: bytes, timeout: float = 60.0) -> dict:
+def _run_ffprobe_json(raw_bytes: bytes, timeout: float = 60.0, *, frames: bool = False) -> dict:
     """Run ffprobe through the media worker and return its parsed JSON document."""
     if not raw_bytes:
         raise InvalidImageError("Uploaded file is empty")
@@ -348,6 +348,8 @@ def _run_ffprobe_json(raw_bytes: bytes, timeout: float = 60.0) -> dict:
     try:
         (job / "input").write_bytes(raw_bytes)
         (job / "probe").touch()
+        if frames:
+            (job / "frames").touch()
         (job / "ready").touch()                    # signal the worker, always last
 
         deadline = time.monotonic() + timeout
@@ -365,6 +367,87 @@ def _run_ffprobe_json(raw_bytes: bytes, timeout: float = 60.0) -> dict:
         raise FFmpegError("ffprobe worker did not answer in time")
     finally:
         shutil.rmtree(job, ignore_errors=True)
+
+
+def explore_gop(raw_bytes: bytes, g: int, bf: int, timeout: float = 300.0) -> dict:
+    """Encode a short video and summarize its decoded frame metadata."""
+    if not raw_bytes:
+        raise InvalidImageError("Uploaded file is empty")
+    if g < 1 or bf < 0 or bf > 16 or (g == 1 and bf != 0):
+        raise ValueError("g must be at least 1, bf must be 0 to 16, and bf must be 0 when g is 1")
+
+    job = MEDIA_DIR / uuid.uuid4().hex
+    job.mkdir(parents=True)
+    try:
+        (job / "input").write_bytes(raw_bytes)
+        args = [
+            "-i", "input", "-map", "0:v:0", "-t", "15",
+            "-vf", "pad=ceil(iw/2)*2:ceil(ih/2)*2",
+            "-c:v", "libx264", "-crf", "23", "-g", str(g), "-bf", str(bf),
+            "-threads", "1", "-pix_fmt", "yuv420p", "-an",
+            "-f", "mp4", "output.mp4",
+        ]
+        (job / "cmd").write_text("\n".join(args) + "\n")
+        (job / "ready").touch()
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            if (job / "done").exists():
+                try:
+                    encoded = (job / "output.mp4").read_bytes()
+                except OSError as exc:
+                    raise FFmpegError("FFmpeg completed without producing an MP4") from exc
+                if not encoded:
+                    raise FFmpegError("FFmpeg produced an empty MP4")
+                break
+            if (job / "error").exists():
+                msg = (job / "err").read_text().strip()[-1000:]
+                if any(marker in msg.lower() for marker in (
+                    "unknown encoder", "no space left", "error opening output",
+                    "error initializing output stream",
+                )):
+                    raise FFmpegError(f"FFmpeg could not encode the GOP: {msg}")
+                raise InvalidImageError(f"FFmpeg could not encode this video: {msg}")
+            time.sleep(0.1)
+        else:
+            raise FFmpegError("ffmpeg worker did not answer in time")
+    finally:
+        shutil.rmtree(job, ignore_errors=True)
+
+    try:
+        probe = _run_ffprobe_json(encoded, frames=True)
+    except InvalidImageError as exc:
+        raise FFmpegError(f"ffprobe could not inspect the encoded video: {exc}") from exc
+    return {"g": g, "bf": bf, **_summarize_gop_frames(probe)}
+
+
+def _summarize_gop_frames(probe: dict) -> dict:
+    """Summarize packet sizes in ffprobe's presentation order."""
+    if not isinstance(probe, dict) or not isinstance(probe.get("frames"), list):
+        raise FFmpegError("ffprobe returned an invalid frame list")
+    frames = []
+    counts = dict.fromkeys(("I", "P", "B"), 0)
+    sizes = dict.fromkeys(("I", "P", "B"), 0)
+    for frame in probe["frames"]:
+        try:
+            kind = frame["pict_type"]
+            size = int(frame["pkt_size"])
+            if kind not in counts or size < 0:
+                raise ValueError
+        except (KeyError, TypeError, ValueError) as exc:
+            raise FFmpegError("ffprobe returned an invalid frame type or packet size") from exc
+        frames.append({"index": len(frames), "type": kind, "size_bytes": size})
+        counts[kind] += 1
+        sizes[kind] += size
+    if not frames:
+        raise FFmpegError("ffprobe found no encoded video frames")
+    return {
+        "summary": {
+            "total_frames": len(frames), "total_size_bytes": sum(sizes.values()),
+            "counts": counts,
+            "average_size_bytes": {k: sizes[k] / counts[k] if counts[k] else None for k in counts},
+        },
+        "frames": frames,
+    }
 
 
 def create_bbb_multitrack_mp4(
