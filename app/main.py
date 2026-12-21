@@ -4,6 +4,7 @@ from typing import Optional
 import numpy as np
 from fastapi import FastAPI, HTTPException, Query, Response, UploadFile, File, Form
 from fastapi.responses import JSONResponse
+from gemini_gop.main import app as gemini_gop_app
 
 from app.schemas import (
     BattleOutput,
@@ -55,6 +56,7 @@ app = FastAPI(
         },
     ],
 )
+app.mount("/gemini", gemini_gop_app)
 translator = ColorTranslator()
 
 # Documents in /docs that these endpoints answer with a PNG image.

@@ -1,4 +1,11 @@
 services:
+  chatgpt-gop:
+    build:
+      context: ./chatgpt_gop
+      dockerfile: Dockerfile
+    ports:
+      - "127.0.0.1:8002:8000"
+
   ffmpeg:
     build:
       context: ./ffmpeg-container
@@ -30,7 +37,7 @@ services:
       dockerfile: Dockerfile
       target: test
     ports:
-      - "127.0.0.1:8000:8000"
+      - "127.0.0.1:8001:8000"
     volumes:
       - media:/media
     read_only: true

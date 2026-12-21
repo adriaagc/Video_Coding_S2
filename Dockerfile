@@ -32,6 +32,7 @@ WORKDIR /code
 
 COPY --from=builder --chown=10001:10001 /opt/venv /opt/venv
 COPY --chown=10001:10001 app/ app/
+COPY --chown=10001:10001 gemini_gop/ gemini_gop/
 COPY --chown=10001:10001 services/ services/
 COPY --chown=10001:10001 tests/ tests/
 COPY --chown=10001:10001 pytest.ini .
@@ -63,6 +64,7 @@ COPY --from=builder --chown=10001:10001 /opt/venv /opt/venv
 
 # Copy only runtime application code
 COPY --chown=10001:10001 app/ app/
+COPY --chown=10001:10001 gemini_gop/ gemini_gop/
 COPY --chown=10001:10001 services/ services/
 
 USER 10001:10001
