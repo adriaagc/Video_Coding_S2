@@ -3,6 +3,14 @@
 ## 1. Project Overview
 A containerized FastAPI service for image and video coding experiments (migrated from Seminar 1 into a modular architecture). It exposes Practice 1 image coding endpoints and Seminar 2 video exercises, including Big Buck Bunny resizing, selectable video chroma subsampling with MP4 download (`4:4:4`, `4:2:2`, `4:2:0`), ffprobe-based video metadata inspection, and a 20-second Big Buck Bunny MP4 with AAC, MP3, and AC3 audio tracks. Practice 1 also includes BT.601 RGB-to-YUV conversion, image chroma subsampling, a custom mini-JPEG pipeline (8x8 DCT, quantization, zigzag, RLE, Huffman coding, PSNR), and a JPEG vs. JPEG2000 rate-distortion battle (PSNR & SSIM).
 
+### AI comparison experiments
+
+`gemini_gop/` and `chatgpt_gop/` contain the standalone implementations produced without repository context for the prompt battle. They are retained to demonstrate the effect of context and should remain distinguishable from the native S2 implementation.
+
+- `gemini_gop/main.py` is mounted at `/gemini` in the S2 API. Its direct FFmpeg checks fail when run in the S2 API container, which delegates media processing to the worker.
+- `chatgpt_gop/` runs as the separate `chatgpt-gop` Compose service on host port 8002. Its supplied Dockerfile installs FFmpeg locally, so its standalone endpoint can run.
+- The native endpoint remains `/video/gop-explorer` in `app/main.py` and uses `services/image_ops.py` and the shared worker. Use this architecture for future S2 features. Preserve the generated code in the experiment folders when comparing the models.
+
 ---
 
 ## 2. Architecture & Directory Structure
